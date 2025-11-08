@@ -1,5 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <Import Project="$(MSBuildProjectName).csproj.user" Condition="Exists('$(MSBuildProjectName).csproj.user')"/>
+    <Import Project="Mod.props" Condition="Exists('Mod.props')"/>
 
     <PropertyGroup>
         <TargetFramework>netstandard2.1</TargetFramework>
@@ -24,9 +25,46 @@
         <Configurations>Debug;Release;Build And Copy</Configurations>
         <Platforms>AnyCPU</Platforms>
         <AssemblyName>$(Name)</AssemblyName>
-
     </PropertyGroup>
 
+    <!-- Read existing PublishedFileId from deployed info.ini before generating a new one -->
+    <Target Name="ReadPublishedFileId" BeforeTargets="GenerateInfoIni" Condition="'$(PublishedFileId)' == ''">
+        <PropertyGroup>
+            <DeployedInfoIniPath>$(ModsPath)\$(AssemblyName)\info.ini</DeployedInfoIniPath>
+            <_FileExists>$([System.IO.File]::Exists($(DeployedInfoIniPath)))</_FileExists>
+
+            <PropsTemplateFile>Mod.props.template</PropsTemplateFile>
+            <PropsFile>Mod.props</PropsFile>
+        </PropertyGroup>
+
+        <ReadLinesFromFile File="$(DeployedInfoIniPath)" Condition="$(_FileExists) == 'True'">
+            <Output TaskParameter="Lines" ItemName="_IniLines" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_FileIdLine Include="@(_IniLines)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^publishedFileId\s*=\s*(\d+)'))" />
+        </ItemGroup>
+        <PropertyGroup>
+            <PublishedFileId Condition="'@(_FileIdLine)' != ''">$([System.Text.RegularExpressions.Regex]::Match('%(_FileIdLine.Identity)', '^publishedFileId\s*=\s*(\d+)').Groups[1].Value)</PublishedFileId>
+        </PropertyGroup>
+
+        <PropertyGroup Condition="'$(PublishedFileId)' != ''">
+            <_TemplateContent>$([System.IO.File]::ReadAllText($(PropsTemplateFile)))</_TemplateContent>
+
+            <_FinalPropsContent>$(_TemplateContent.Replace('__PUBLISHED_FILE_ID__', $(PublishedFileId)))</_FinalPropsContent>
+        </PropertyGroup>
+
+        <WriteLinesToFile
+                File="$(PropsFile)"
+                Lines="$(_FinalPropsContent)"
+                Overwrite="true"
+                Encoding="UTF-8"
+                Condition="'$(PublishedFileId)' != ''" />
+
+        <Message Text="[ReadPublishedFileId] Found and saved PublishedFileId: $(PublishedFileId) to $(PropsFile) using template."
+                 Importance="high"
+                 Condition="'$(PublishedFileId)' != ''" />
+    </Target>
+    
     <!-- Generate info.ini file before build -->
     <Target Name="GenerateInfoIni" BeforeTargets="BeforeBuild">
         <ItemGroup>
@@ -38,6 +76,8 @@
             <IniFileLines Include="description=$(Description)"/>
             <IniFileLines Include="author=$(Authors)"/>
             <IniFileLines Include="version=$(Version)"/>
+            
+            <IniFileLines Include="publishedFileId=$(PublishedFileId)" Condition="'$(PublishedFileId)' != ''"/>
         </ItemGroup>
 
         <WriteLinesToFile
